@@ -4,6 +4,10 @@ const welcome={role:"assistant",content:"Olá, escuderia, Sou a IA oficial da Se
 export default function App(){const[session,S]=useState(null),[email,E]=useState(""),[password,P]=useState(""),[mode,M]=useState("login"),[err,Q]=useState(""),[busy,B]=useState(false),[items,I]=useState([]),[active,A]=useState(null),[messages,H]=useState([welcome]),[input,T]=useState(""),[sending,D]=useState(false);const bottom=useRef(null);
 useEffect(()=>{supabase.auth.getSession().then(({data})=>S(data.session));const{data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>S(s));return()=>subscription.unsubscribe()},[]);
 useEffect(()=>{
+  if(bottom.current){
+    bottom.current.scrollIntoView({behavior:"smooth"});
+  }
+},[messages,sending]);
   let cancelled = false;
 
   async function init(){
