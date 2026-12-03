@@ -5,6 +5,28 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 const RULES =
   "https://raw.githubusercontent.com/stella03aportnoi-png/ia-sevenspeed/main/regras.txt";
 
+const MAX_IMAGE_SIZE = 900_000;
+
+function validImage(image) {
+  if (!image || typeof image !== "object") return false;
+
+  return (
+    ["image/jpeg", "image/png", "image/webp"].includes(image.mimeType) &&
+    typeof image.data === "string" &&
+    image.data.length > 0 &&
+    image.data.length <= MAX_IMAGE_SIZE * 1.4
+  );
+}
+
+function imagePart(image) {
+  return {
+    inlineData: {
+      data: image.data,
+      mimeType: image.mimeType
+    }
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
@@ -40,11 +62,24 @@ export default async function handler(req, res) {
       });
     }
 
-    const { message, history = [] } = req.body || {};
+    const {
+      message,
+      history = [],
+      image = null
+    } = req.body || {};
 
-    if (typeof message !== "string" || !message.trim()) {
+    if (
+      (typeof message !== "string" || !message.trim()) &&
+      !validImage(image)
+    ) {
       return res.status(400).json({
-        error: "Envie uma mensagem."
+        error: "Envie uma mensagem ou uma imagem."
+      });
+    }
+
+    if (image && !validImage(image)) {
+      return res.status(400).json({
+        error: "Imagem inválida ou muito grande. Tente uma imagem menor."
       });
     }
 
@@ -71,7 +106,9 @@ export default async function handler(req, res) {
       "com rigor nas medidas. Para física, aerodinâmica, materiais ou gestão, " +
       "ensine com conhecimento geral. BASE DE CONHECIMENTO:\n" +
       rules +
-      "\nEm dúvidas de regra, cite o artigo (ex.: T3.4); em engenharia, explique o conceito físico.";
+      "\nEm dúvidas de regra, cite o artigo (ex.: T3.4); em engenharia, explique o conceito físico. " +
+      "Quando receber imagens, analise os elementos visíveis com atenção e deixe claro quando " +
+      "não for possível confirmar alguma medida ou característica apenas pela imagem.";
 
     const model = new GoogleGenerativeAI(key).getGenerativeModel({
       model: "gemini-3.8-flash",
@@ -92,14 +129,36 @@ export default async function handler(req, res) {
       safe.shift();
     }
 
+    // Mantém no contexto somente a imagem anterior mais recente.
+    const lastImageIndex = safe.reduce(
+      (found, item, index) =>
+        validImage(item.image) ? index : found,
+      -1
+    );
+
     const chat = model.startChat({
-      history: safe.map((m) => ({
+      history: safe.map((m, index) => ({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }]
+        parts: [
+          { text: m.content },
+          ...(index === lastImageIndex
+            ? [imagePart(m.image)]
+            : [])
+        ]
       }))
     });
 
-    const result = await chat.sendMessage(message.trim());
+    const parts = [];
+
+    if (validImage(image)) {
+      parts.push(imagePart(image));
+    }
+
+    parts.push({
+      text: message?.trim() || "Analise esta imagem, por favor."
+    });
+
+    const result = await chat.sendMessage(parts);
 
     return res.status(200).json({
       reply: result.response.text()
