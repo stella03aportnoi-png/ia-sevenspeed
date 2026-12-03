@@ -20,6 +20,11 @@ export default function App() {
   const [input, T] = useState("");
   const [sending, D] = useState(false);
 
+  // Estados para renomear conversas
+  const [editingId, setEditingId] = useState(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [renaming, setRenaming] = useState(false);
+
   const bottom = useRef(null);
 
   // Verifica a sessão do usuário
@@ -166,16 +171,22 @@ export default function App() {
     Q("");
   }
 
-  // Salva o histórico
+  // Salva o histórico sem sobrescrever títulos personalizados
   async function save(id, all) {
     const first =
       all.find((message) => message.role === "user")?.content ||
       "Nova conversa";
 
+    const currentTitle = items.find(
+      (item) => item.id === id
+    )?.title;
+
     const title =
-      first.length > 45
-        ? first.slice(0, 45) + "…"
-        : first;
+      currentTitle && currentTitle !== "Nova conversa"
+        ? currentTitle
+        : first.length > 45
+          ? first.slice(0, 45) + "…"
+          : first;
 
     const updatedAt = new Date().toISOString();
 
@@ -332,6 +343,41 @@ export default function App() {
     }
   }
 
+  // Renomeia uma conversa
+  async function rename(id) {
+    const title = editingTitle.trim();
+
+    if (!title) {
+      Q("O título não pode ficar vazio.");
+      return;
+    }
+
+    setRenaming(true);
+    Q("");
+
+    try {
+      const { error } = await supabase
+        .from("conversations")
+        .update({ title })
+        .eq("id", id);
+
+      if (error) throw error;
+
+      I((previous) =>
+        previous.map((item) =>
+          item.id === id ? { ...item, title } : item
+        )
+      );
+
+      setEditingId(null);
+      setEditingTitle("");
+    } catch (error) {
+      Q("Erro ao renomear conversa: " + error.message);
+    } finally {
+      setRenaming(false);
+    }
+  }
+
   // Exclui uma conversa
   async function remove(id) {
     if (!confirm("Excluir esta conversa?")) return;
@@ -460,9 +506,54 @@ export default function App() {
               }
               key={conversation.id}
             >
-              <button onClick={() => open(conversation.id)}>
-                {conversation.title}
-              </button>
+              {editingId === conversation.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    rename(conversation.id);
+                  }}
+                >
+                  <input
+                    value={editingTitle}
+                    onChange={(e) => setEditingTitle(e.target.value)}
+                    autoFocus
+                    maxLength={60}
+                    disabled={renaming}
+                  />
+
+                  <button type="submit" disabled={renaming}>
+                    ✓
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setEditingTitle("");
+                    }}
+                    disabled={renaming}
+                  >
+                    ×
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <button onClick={() => open(conversation.id)}>
+                    {conversation.title}
+                  </button>
+
+                  <button
+                    className="rename"
+                    title="Renomear conversa"
+                    onClick={() => {
+                      setEditingId(conversation.id);
+                      setEditingTitle(conversation.title);
+                    }}
+                  >
+                    ✎
+                  </button>
+                </>
+              )}
 
               <button
                 className="x"
