@@ -70,6 +70,26 @@ const welcome = {
 };
 
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("sevenspeed-theme") || "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("sevenspeed-theme", theme);
+    } catch {
+      // A interface continua funcionando mesmo se o armazenamento estiver indisponível.
+    }
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((current) => current === "dark" ? "light" : "dark");
+  }
+
   const [session, S] = useState(null);
   const [email, E] = useState("");
   const [password, P] = useState("");
@@ -524,7 +544,15 @@ export default function App() {
   // Tela de login
   if (!session) {
     return (
-      <main className="auth">
+      <main className="auth app" data-theme={theme}>
+        <button
+          className="theme-toggle auth-theme-toggle"
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
+        >
+          {theme === "dark" ? "☀️ Modo claro" : "🌙 Modo escuro"}
+        </button>
         <section className="authbox">
           <div className="car">🏎️</div>
 
@@ -598,7 +626,7 @@ export default function App() {
 
   // Interface principal
   return (
-    <div className="shell">
+    <div className="shell app" data-theme={theme}>
       <aside className="side">
         <div className="brand">
           🏎️ <b>SEVENSPEED</b>
@@ -694,7 +722,17 @@ export default function App() {
       <main className="main">
         <header>
           Assistente oficial da escuderia
-          <span>● ONLINE</span>
+          <div className="header-actions">
+            <span>● ONLINE</span>
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
+            >
+              {theme === "dark" ? "☀️ Modo claro" : "🌙 Modo escuro"}
+            </button>
+          </div>
         </header>
 
         <section className="conversation">
