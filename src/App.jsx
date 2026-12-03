@@ -2,6 +2,68 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 
+// Prepara e comprime imagens antes do envio
+async function prepareImage(file) {
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error("Envie uma imagem JPG, PNG ou WEBP.");
+  }
+
+  const bitmap = await createImageBitmap(file);
+
+  try {
+    const sizes = [1600, 1400, 1200, 1000];
+    const qualities = [0.82, 0.72, 0.62];
+
+    for (const maxSize of sizes) {
+      const scale = Math.min(
+        1,
+        maxSize / Math.max(bitmap.width, bitmap.height)
+      );
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+      for (const quality of qualities) {
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", quality)
+        );
+
+        if (!blob) continue;
+
+        if (blob.size <= 900_000) {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () =>
+              reject(new Error("Não foi possível ler a imagem."));
+
+            reader.readAsDataURL(blob);
+          });
+
+          return {
+            data: dataUrl.split(",")[1],
+            mimeType: "image/jpeg",
+            preview: dataUrl
+          };
+        }
+      }
+    }
+
+    throw new Error(
+      "A imagem ficou muito grande. Tente selecionar uma imagem menor."
+    );
+  } finally {
+    bitmap.close();
+  }
+}
+
 const welcome = {
   role: "assistant",
   content: "Olá, escuderia, Sou a IA oficial da Seven. O que vamos construir hoje?"
@@ -24,6 +86,10 @@ export default function App() {
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [renaming, setRenaming] = useState(false);
+
+  // Estados para imagens
+  const [selectedImage, setSelectedImage] = useState(null);
+  const imageInput = useRef(null);
 
   const bottom = useRef(null);
 
@@ -51,6 +117,7 @@ export default function App() {
         I([]);
         A(null);
         H([welcome]);
+        setSelectedImage(null);
         return;
       }
 
@@ -143,6 +210,7 @@ export default function App() {
 
     A(id);
     H(data.messages?.length ? data.messages : [welcome]);
+    setSelectedImage(null);
     Q("");
   }
 
@@ -168,6 +236,7 @@ export default function App() {
     I((previous) => [data, ...previous]);
     A(data.id);
     H([welcome]);
+    setSelectedImage(null);
     Q("");
   }
 
@@ -217,24 +286,54 @@ export default function App() {
     );
   }
 
-  // Envia mensagem para a IA
+  // Seleciona e prepara uma imagem
+  async function handleImageChange(e) {
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    try {
+      Q("");
+      const prepared = await prepareImage(file);
+      setSelectedImage(prepared);
+    } catch (error) {
+      Q(error.message);
+    }
+
+    e.target.value = "";
+  }
+
+  // Envia mensagem e imagem para a IA
   async function send(e) {
     e?.preventDefault();
 
     const text = input.trim();
+    const imageToSend = selectedImage;
 
-    if (!text || sending || !active) return;
+    if ((!text && !imageToSend) || sending || !active) return;
 
     const id = active;
+    const messageText = text || "Analise esta imagem, por favor.";
 
     const prior = messages.filter((message) =>
       ["user", "assistant"].includes(message.role)
     );
 
-    const next = [
-      ...messages,
-      { role: "user", content: text }
-    ];
+    const userMessage = {
+      role: "user",
+      content: messageText,
+      ...(imageToSend
+        ? {
+            image: {
+              data: imageToSend.data,
+              mimeType: imageToSend.mimeType,
+              preview: imageToSend.preview
+            }
+          }
+        : {})
+    };
+
+    const next = [...messages, userMessage];
 
     H(next);
     T("");
@@ -250,6 +349,12 @@ export default function App() {
         throw new Error("Sua sessão expirou. Entre novamente.");
       }
 
+      // Mantém o histórico textual para o contexto da IA
+      const historyForApi = prior.slice(-20).map((message) => ({
+        role: message.role,
+        content: message.content
+      }));
+
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: {
@@ -257,8 +362,14 @@ export default function App() {
           Authorization: "Bearer " + currentSession.access_token
         },
         body: JSON.stringify({
-          message: text,
-          history: prior.slice(-20)
+          message: messageText,
+          image: imageToSend
+            ? {
+                data: imageToSend.data,
+                mimeType: imageToSend.mimeType
+              }
+            : null,
+          history: historyForApi
         })
       });
 
@@ -276,6 +387,7 @@ export default function App() {
       ];
 
       H(all);
+      setSelectedImage(null);
       await save(id, all);
     } catch (error) {
       H((previous) => [
@@ -399,6 +511,7 @@ export default function App() {
     if (id === active) {
       A(null);
       H([welcome]);
+      setSelectedImage(null);
 
       if (rest.length) {
         await open(rest[0].id);
@@ -601,7 +714,27 @@ export default function App() {
                   {message.role === "assistant" ? "♙" : "●"}
                 </span>
 
-                <div>{message.content}</div>
+                <div>
+                  {message.image?.preview && (
+                    <img
+                      src={message.image.preview}
+                      alt="Imagem enviada na conversa"
+                      style={{
+                        display: "block",
+                        maxWidth: "100%",
+                        width: "320px",
+                        maxHeight: "260px",
+                        objectFit: "contain",
+                        borderRadius: "12px",
+                        marginBottom: "10px"
+                      }}
+                    />
+                  )}
+
+                  {message.content && (
+                    <div>{message.content}</div>
+                  )}
+                </div>
               </article>
             ))}
 
@@ -610,7 +743,7 @@ export default function App() {
                 <span className="ico">♙</span>
 
                 <div className="muted">
-                  Preparando uma resposta…
+                  Analisando sua mensagem…
                 </div>
               </article>
             )}
@@ -619,7 +752,62 @@ export default function App() {
           </div>
         </section>
 
+        {selectedImage && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              padding: "10px",
+              margin: "0 16px 10px",
+              background: "#20232b",
+              borderRadius: "12px"
+            }}
+          >
+            <img
+              src={selectedImage.preview}
+              alt="Prévia da imagem"
+              style={{
+                width: "75px",
+                height: "75px",
+                objectFit: "cover",
+                borderRadius: "8px"
+              }}
+            />
+
+            <span style={{ color: "white", flex: 1 }}>
+              Imagem pronta para enviar
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setSelectedImage(null)}
+              disabled={sending}
+              title="Remover imagem"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         <form className="composer" onSubmit={send}>
+          <input
+            ref={imageInput}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={handleImageChange}
+            style={{ display: "none" }}
+          />
+
+          <button
+            type="button"
+            onClick={() => imageInput.current?.click()}
+            disabled={sending}
+            title="Anexar imagem"
+          >
+            📎
+          </button>
+
           <input
             value={input}
             onChange={(e) => T(e.target.value)}
@@ -627,7 +815,9 @@ export default function App() {
             disabled={sending}
           />
 
-          <button disabled={sending || !input.trim()}>
+          <button
+            disabled={sending || (!input.trim() && !selectedImage)}
+          >
             ↑
           </button>
         </form>
