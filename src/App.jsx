@@ -78,6 +78,15 @@ export default function App() {
     }
   });
 
+  // Idioma das respostas da IA
+  const [language, setLanguage] = useState(() => {
+    try {
+      return localStorage.getItem("sevenspeed-language") || "auto";
+    } catch {
+      return "auto";
+    }
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem("sevenspeed-theme", theme);
@@ -85,6 +94,15 @@ export default function App() {
       // A interface continua funcionando mesmo se o armazenamento estiver indisponível.
     }
   }, [theme]);
+
+  // Salva a preferência de idioma
+  useEffect(() => {
+    try {
+      localStorage.setItem("sevenspeed-language", language);
+    } catch {
+      // O aplicativo continua funcionando mesmo sem armazenamento.
+    }
+  }, [language]);
 
   function toggleTheme() {
     setTheme((current) => current === "dark" ? "light" : "dark");
@@ -389,7 +407,8 @@ export default function App() {
                 mimeType: imageToSend.mimeType
               }
             : null,
-          history: historyForApi
+          history: historyForApi,
+          language: language
         })
       });
 
@@ -553,6 +572,7 @@ export default function App() {
         >
           {theme === "dark" ? "☀️ Modo claro" : "🌙 Modo escuro"}
         </button>
+
         <section className="authbox">
           <div className="car">🏎️</div>
 
@@ -722,8 +742,30 @@ export default function App() {
       <main className="main">
         <header>
           Assistente oficial da escuderia
+
           <div className="header-actions">
             <span>● ONLINE</span>
+
+            {/* Seletor de idioma */}
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              aria-label="Idioma das respostas"
+              disabled={sending}
+              style={{
+                padding: "8px 10px",
+                borderRadius: "8px",
+                border: "1px solid var(--border)",
+                background: "var(--panel)",
+                color: "inherit",
+                cursor: "pointer"
+              }}
+            >
+              <option value="auto">🌐 Automático</option>
+              <option value="pt">🇧🇷 Português</option>
+              <option value="en">🇺🇸 English</option>
+            </select>
+
             <button
               className="theme-toggle"
               type="button"
