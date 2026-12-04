@@ -204,46 +204,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // CONTROLE DE USO DIÁRIO
-    const { data: quota, error: quotaError } = await db.rpc(
-      "consume_seven_ai_daily_quota",
-      {
-        p_is_image: Boolean(image)
-      }
-    );
-
-    if (quotaError || !quota) {
-      console.error("Erro ao verificar limite diário:", quotaError);
-
-      return res.status(503).json({
-        error:
-          "Não foi possível verificar seu limite diário. Tente novamente em instantes."
-      });
-    }
-
-    if (!quota.allowed) {
-      const imageLimitReached =
-        Boolean(image) &&
-        Number(quota.image_analyses_used) >=
-          Number(quota.image_limit);
-
-      return res.status(429).json({
-        error: imageLimitReached
-          ? "Você atingiu o limite de 10 análises de imagem por dia. O limite será renovado à meia-noite."
-          : "Você atingiu o limite de 100 mensagens por dia. O limite será renovado à meia-noite.",
-        code: imageLimitReached
-          ? "DAILY_IMAGE_LIMIT_REACHED"
-          : "DAILY_MESSAGE_LIMIT_REACHED",
-        usage: {
-          messages_used: quota.messages_used,
-          message_limit: quota.message_limit,
-          image_analyses_used: quota.image_analyses_used,
-          image_limit: quota.image_limit,
-          resets_at: quota.resets_at
-        }
-      });
-    }
-
     // CARREGA OS REGULAMENTOS
     const rr = await fetch(RULES);
 
@@ -308,16 +268,8 @@ export default async function handler(req, res) {
       parts
     });
 
-    return res.status(200).json({
-      reply,
-      usage: {
-        messages_used: quota.messages_used,
-        message_limit: quota.message_limit,
-        image_analyses_used: quota.image_analyses_used,
-        image_limit: quota.image_limit,
-        resets_at: quota.resets_at
-      }
-    });
+    return res.status(200).json({ reply });
+
   } catch (error) {
     console.error("Erro na API Seven IA:", error);
 
