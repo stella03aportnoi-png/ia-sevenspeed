@@ -164,11 +164,12 @@ export default async function handler(req, res) {
       });
     }
 
-    // RECEBE MENSAGEM, HISTÓRICO E IMAGEM
+    // RECEBE MENSAGEM, HISTÓRICO, IMAGEM E IDIOMA
     const {
       message,
       history = [],
-      image = null
+      image = null,
+      language = "auto"
     } = req.body || {};
 
     const text =
@@ -194,6 +195,27 @@ export default async function handler(req, res) {
           "Imagem inválida. Envie JPG, PNG ou WEBP com até 900 KB."
       });
     }
+
+    // VALIDA A PREFERÊNCIA DE IDIOMA
+    const selectedLanguage = ["auto", "pt", "en"].includes(language)
+      ? language
+      : "auto";
+
+    const languageInstruction = {
+      auto:
+        "IDIOMA: identifique o idioma utilizado pelo usuário na mensagem atual e responda no mesmo idioma. " +
+        "Se o usuário escrever em português, responda em português brasileiro. " +
+        "Se escrever em inglês, responda em inglês. " +
+        "Não alterne de idioma sem que o usuário solicite.",
+
+      pt:
+        "IDIOMA: responda sempre em português brasileiro, mesmo que o usuário escreva em outro idioma. " +
+        "Mantenha nomes técnicos, termos oficiais e citações em seu idioma original quando necessário.",
+
+      en:
+        "LANGUAGE: always respond in English, even if the user writes in another language. " +
+        "Keep technical names, official terms and quotations in their original language when necessary."
+    }[selectedLanguage];
 
     // VERIFICA A CHAVE DA IA
     const key = process.env.GEMINI_API_KEY;
@@ -225,7 +247,8 @@ export default async function handler(req, res) {
       "Quando receber imagens, analise cuidadosamente o conteúdo visual, " +
       "descreva o que for relevante e deixe claro quando não conseguir identificar algo. " +
       "Não invente medidas, informações ou detalhes que não estejam visíveis. " +
-      "BASE DE CONHECIMENTO:\n" +
+      "\n" + languageInstruction +
+      "\nBASE DE CONHECIMENTO:\n" +
       rules +
       "\nEm dúvidas de regra, cite o artigo (ex.: T3.4); em engenharia, explique o conceito físico.";
 
