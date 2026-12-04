@@ -6,6 +6,7 @@ const RULES =
   "https://raw.githubusercontent.com/stella03aportnoi-png/ia-sevenspeed/main/regras.txt";
 
 const MAX_IMAGE_SIZE = 900_000;
+const MAX_MESSAGE_LENGTH = 8_000;
 
 const PRIMARY_MODEL = "gemini-3.8-flash";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -14,23 +15,11 @@ const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 function validImage(image) {
   if (!image || typeof image !== "object") return false;
 
-  const allowedTypes = [
-    "image/jpeg",
-    "image/png",
-    "image/webp"
-  ];
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
 
-  if (!allowedTypes.includes(image.mimeType)) {
-    return false;
-  }
-
-  if (typeof image.data !== "string" || !image.data) {
-    return false;
-  }
-
-  if (image.data.length > MAX_IMAGE_SIZE * 1.4) {
-    return false;
-  }
+  if (!allowedTypes.includes(image.mimeType)) return false;
+  if (typeof image.data !== "string" || !image.data) return false;
+  if (image.data.length > MAX_IMAGE_SIZE * 1.4) return false;
 
   return true;
 }
@@ -74,11 +63,7 @@ async function generateWithFallback({
   parts
 }) {
   const genAI = new GoogleGenerativeAI(apiKey);
-
-  const models = [
-    PRIMARY_MODEL,
-    FALLBACK_MODEL
-  ];
+  const models = [PRIMARY_MODEL, FALLBACK_MODEL];
 
   let lastError;
 
@@ -88,14 +73,9 @@ async function generateWithFallback({
       systemInstruction: instruction
     });
 
-    const chat = model.startChat({
-      history
-    });
+    const chat = model.startChat({ history });
 
-    // Modelo principal: uma tentativa.
-    // Modelo reserva: até três tentativas.
-    const maxAttempts =
-      modelName === PRIMARY_MODEL ? 1 : 3;
+    const maxAttempts = modelName === PRIMARY_MODEL ? 1 : 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -104,9 +84,7 @@ async function generateWithFallback({
         const result = await chat.sendMessage(parts);
 
         console.log(`Resposta gerada por: ${modelName}`);
-
         return result.response.text();
-
       } catch (error) {
         lastError = error;
 
@@ -122,10 +100,7 @@ async function generateWithFallback({
         if (attempt < maxAttempts) {
           const delay = 700 * Math.pow(2, attempt - 1);
 
-          console.log(
-            `Nova tentativa em ${delay}ms.`
-          );
-
+          console.log(`Nova tentativa em ${delay}ms.`);
           await wait(delay);
         }
       }
@@ -151,7 +126,7 @@ export default async function handler(req, res) {
   try {
     // AUTENTICAÇÃO SUPABASE
     const token = (req.headers.authorization || "").replace(
-      /^Bearer /,
+      /^Bearer\s+/i,
       ""
     );
 
@@ -161,10 +136,22 @@ export default async function handler(req, res) {
       });
     }
 
-    const db = createClient(
-      process.env.SUPABASE_URL,
-      process.env.SUPABASE_ANON_KEY
-    );
+    const supabaseUrl = process.env.SUPABASE_URL;
+    const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return res.status(500).json({
+        error: "Configuração do Supabase incompleta na Vercel."
+      });
+    }
+
+    const db = createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      }
+    });
 
     const {
       data: { user },
@@ -195,6 +182,12 @@ export default async function handler(req, res) {
       });
     }
 
+    if (text.length > MAX_MESSAGE_LENGTH) {
+      return res.status(400).json({
+        error: "A mensagem ultrapassa o limite de 8.000 caracteres."
+      });
+    }
+
     if (image && !validImage(image)) {
       return res.status(400).json({
         error:
@@ -202,12 +195,52 @@ export default async function handler(req, res) {
       });
     }
 
-    // VERIFICA A CHAVE
+    // VERIFICA A CHAVE DA IA
     const key = process.env.GEMINI_API_KEY;
 
     if (!key) {
       return res.status(500).json({
         error: "GEMINI_API_KEY não configurada na Vercel."
+      });
+    }
+
+    // CONTROLE DE USO DIÁRIO
+    const { data: quota, error: quotaError } = await db.rpc(
+      "consume_seven_ai_daily_quota",
+      {
+        p_is_image: Boolean(image)
+      }
+    );
+
+    if (quotaError || !quota) {
+      console.error("Erro ao verificar limite diário:", quotaError);
+
+      return res.status(503).json({
+        error:
+          "Não foi possível verificar seu limite diário. Tente novamente em instantes."
+      });
+    }
+
+    if (!quota.allowed) {
+      const imageLimitReached =
+        Boolean(image) &&
+        Number(quota.image_analyses_used) >=
+          Number(quota.image_limit);
+
+      return res.status(429).json({
+        error: imageLimitReached
+          ? "Você atingiu o limite de 10 análises de imagem por dia. O limite será renovado à meia-noite."
+          : "Você atingiu o limite de 100 mensagens por dia. O limite será renovado à meia-noite.",
+        code: imageLimitReached
+          ? "DAILY_IMAGE_LIMIT_REACHED"
+          : "DAILY_MESSAGE_LIMIT_REACHED",
+        usage: {
+          messages_used: quota.messages_used,
+          message_limit: quota.message_limit,
+          image_analyses_used: quota.image_analyses_used,
+          image_limit: quota.image_limit,
+          resets_at: quota.resets_at
+        }
       });
     }
 
@@ -247,10 +280,7 @@ export default async function handler(req, res) {
           .slice(-20)
       : [];
 
-    while (
-      safe.length &&
-      safe[0].role === "assistant"
-    ) {
+    while (safe.length && safe[0].role === "assistant") {
       safe.shift();
     }
 
@@ -279,9 +309,15 @@ export default async function handler(req, res) {
     });
 
     return res.status(200).json({
-      reply
+      reply,
+      usage: {
+        messages_used: quota.messages_used,
+        message_limit: quota.message_limit,
+        image_analyses_used: quota.image_analyses_used,
+        image_limit: quota.image_limit,
+        resets_at: quota.resets_at
+      }
     });
-
   } catch (error) {
     console.error("Erro na API Seven IA:", error);
 
